@@ -1,0 +1,15 @@
+# Dependensi dan hasil build
+node_modules
+dist
+dist-ssr
+
+# File environment lokal (jangan di-commit ke repository publik)
+.env
+.env.local
+.env.*.local
+
+# File log dan editor
+*.log
+.DS_Store
+.vscode/*
+!.vscode/extensions.json

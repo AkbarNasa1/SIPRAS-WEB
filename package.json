@@ -1,0 +1,22 @@
+{
+  "name": "sipras-sarpras-sekolah",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "SIPRAS - Sistem Informasi Sarana dan Prasarana Sekolah berbasis React, Vite, dan Supabase",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-router-dom": "^7.1.5"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.0.11"
+  }
+}
