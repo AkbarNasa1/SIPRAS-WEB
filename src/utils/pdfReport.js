@@ -1,5 +1,5 @@
 // Generator Laporan PDF Bulanan murni menggunakan JavaScript (tanpa library eksternal)
-// Menghasilkan dokumen PDF 1.4 standar berukuran A4 (595 x 842 pt)
+// Menghasilkan dokumen PDF 1.4 standar berukuran A4 (595 x 842 pt) dengan Kop Surat + Logo
 
 export const NAMA_BULAN_ID = [
   'Januari',
@@ -28,7 +28,6 @@ const LABEL_PRIORITAS = {
   tinggi: 'Tinggi',
 };
 
-// Membersihkan teks agar aman untuk font PDF standar ASCII/WinAnsi serta meng-escape karakter khusus PDF
 function bersihkanTeksPdf(teks) {
   return String(teks ?? '-')
     .replace(/[\u2013\u2014]/g, '-')
@@ -45,7 +44,6 @@ function escapeLiteralPdf(teks) {
     .replace(/\)/g, '\\)');
 }
 
-// Memecah teks panjang menjadi beberapa baris agar muat di dalam lebar kolom tabel
 function bungkusTeks(teks, maksKarakter) {
   const bersih = bersihkanTeksPdf(teks).trim();
   if (!bersih) return ['-'];
@@ -75,10 +73,7 @@ function bungkusTeks(teks, maksKarakter) {
     }
   });
 
-  if (barisAktif) {
-    baris.push(barisAktif);
-  }
-
+  if (barisAktif) baris.push(barisAktif);
   return baris.length > 0 ? baris : ['-'];
 }
 
@@ -89,37 +84,76 @@ function formatTanggalPendek(tanggal) {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+// Memuat file gambar logo dari folder public/ lalu mengonversinya menjadi binary JPEG untuk PDF
+async function muatLogoSebagaiJpegBytes(url = '/logoPasundan.png') {
+  try {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = reject;
+      img.src = url;
+    });
+
+    const size = 240; // Resolusi tajam untuk ukuran cetak logo ~52x52 pt
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+
+    // Latar putih karena format JPEG tidak mendukung transparansi
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, size, size);
+
+    // Pertahankan rasio aspek gambar di tengah canvas
+    const rasio = Math.min(size / img.width, size / img.height);
+    const drawW = img.width * rasio;
+    const drawH = img.height * rasio;
+    ctx.drawImage(img, (size - drawW) / 2, (size - drawH) / 2, drawW, drawH);
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const base64 = dataUrl.split(',')[1];
+    const binaryStr = atob(base64);
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i++) {
+      bytes[i] = binaryStr.charCodeAt(i);
+    }
+    return { bytes, width: size, height: size };
+  } catch (err) {
+    console.warn('Gagal memuat logo untuk PDF, melanjutkan tanpa logo:', err);
+    return null;
+  }
+}
+
 // Membangun byte PDF lengkap untuk laporan bulanan sarana dan prasarana
 export function buildMonthlyPdfBytes({
   daftarAset,
   daftarLaporan,
-  bulan, // 1..12
+  bulan,
   tahun,
   dicetakOleh,
   labelPeran,
+  logoJpeg = null, // { bytes, width, height }
 }) {
   const PAGE_W = 595;
   const PAGE_H = 842;
   const MARGIN_X = 38;
-  const CONTENT_W = PAGE_W - MARGIN_X * 2; // 519 pt
-  const BOTTOM_LIMIT = 54;
+  const CONTENT_W = PAGE_W - MARGIN_X * 2;
+  const BOTTOM_LIMIT = 58;
 
   const namaBulan = NAMA_BULAN_ID[bulan - 1] || `Bulan ${bulan}`;
   const kodeBulan = String(bulan).padStart(2, '0');
   const awalanTanggal = `${tahun}-${kodeBulan}-`;
 
-  // Memfilter laporan kerusakan yang tanggal_lapor-nya berada di bulan & tahun terpilih
   const laporanBulanIni = daftarLaporan.filter((lap) =>
     String(lap.tanggal_lapor || '').startsWith(awalanTanggal)
   );
 
-  // Peta lookup aset berdasarkan id
   const petaAset = {};
   daftarAset.forEach((a) => {
     petaAset[a.id] = a;
   });
 
-  // Hitung statistik ringkas
   let totalUnit = 0;
   let jmlBaik = 0;
   let jmlRusakRingan = 0;
@@ -132,10 +166,9 @@ export function buildMonthlyPdfBytes({
     else if (a.kondisi === 'rusak_berat') jmlRusakBerat += 1;
   });
 
-  // Mengelola daftar stream konten per halaman
   const halamanStreams = [];
   let perintahAktif = [];
-  let y = PAGE_H - 42;
+  let y = PAGE_H - 36;
 
   function pushCmd(cmd) {
     perintahAktif.push(cmd);
@@ -148,6 +181,13 @@ export function buildMonthlyPdfBytes({
     );
   }
 
+  function gambarTeksTengah(centerX, yPos, teks, { bold = false, size = 9, color = '0.06 0.09 0.16' } = {}) {
+    const bersih = bersihkanTeksPdf(teks);
+    const faktorLebar = bold ? 0.54 : 0.49;
+    const perkiraanLebar = bersih.length * size * faktorLebar;
+    gambarTeks(centerX - perkiraanLebar / 2, yPos, bersih, { bold, size, color });
+  }
+
   function gambarKotak(x, yBottom, w, h, { fillColor = null, strokeColor = null, lineWidth = 0.6 } = {}) {
     pushCmd(`${lineWidth} w`);
     if (fillColor) pushCmd(`${fillColor} rg`);
@@ -156,12 +196,14 @@ export function buildMonthlyPdfBytes({
     pushCmd(`${x.toFixed(2)} ${yBottom.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re ${op}`);
   }
 
+  function gambarGaris(x1, y1, x2, y2, { color = '0.118 0.227 0.541', lineWidth = 1 } = {}) {
+    pushCmd(`${lineWidth} w ${color} RG ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S`);
+  }
+
   function buatHalamanBaru() {
-    if (perintahAktif.length > 0) {
-      halamanStreams.push(perintahAktif.join('\n'));
-    }
+    if (perintahAktif.length > 0) halamanStreams.push(perintahAktif.join('\n'));
     perintahAktif = [];
-    y = PAGE_H - 46;
+    y = PAGE_H - 42;
   }
 
   function pastikanRuang(tinggiDibutuhkan, onPindahHalaman) {
@@ -171,101 +213,133 @@ export function buildMonthlyPdfBytes({
     }
   }
 
-  // ---- HEADER UTAMA HALAMAN 1 ----
-  gambarKotak(MARGIN_X, y - 56, CONTENT_W, 64, {
-    fillColor: '0.118 0.227 0.541', // Biru Navy #1e3a8a
-  });
-  gambarTeks(MARGIN_X + 16, y - 16, 'SIPRAS - LAPORAN BULANAN SARANA & PRASARANA', {
+  // ---- KOP SURAT RESMI + LOGO SEKOLAH (HALAMAN 1) ----
+  if (logoJpeg) {
+    const logoSize = 54;
+    const logoX = MARGIN_X + 6;
+    const logoY = y - logoSize + 2;
+    pushCmd(`q ${logoSize} 0 0 ${logoSize} ${logoX.toFixed(2)} ${logoY.toFixed(2)} cm /Im1 Do Q`);
+  }
+
+  // Geser titik tengah teks sedikit ke kanan jika logo ada agar tampak seimbang
+  const centerKop = logoJpeg ? PAGE_W / 2 + 22 : PAGE_W / 2;
+
+  gambarTeksTengah(centerKop, y - 10, 'YAYASAN PENDIDIKAN DASAR DAN MENENGAH PASUNDAN', {
     bold: true,
-    size: 13,
-    color: '1 1 1',
+    size: 9.5,
+    color: '0.15 0.20 0.28',
   });
-  gambarTeks(
-    MARGIN_X + 16,
-    y - 33,
-    `Periode Laporan: ${namaBulan} ${tahun}`,
-    { bold: false, size: 10, color: '0.86 0.92 1' }
+  gambarTeksTengah(centerKop, y - 26, 'SMA PASUNDAN BANJARAN', {
+    bold: true,
+    size: 16,
+    color: '0.118 0.227 0.541',
+  });
+  gambarTeksTengah(centerKop, y - 40, 'SISTEM INFORMASI SARANA DAN PRASARANA (SIPRAS)', {
+    bold: true,
+    size: 8.5,
+    color: '0.30 0.36 0.45',
+  });
+  gambarTeksTengah(
+    centerKop,
+    y - 52,
+    'Jl. Stasiun Timur No. 63 Banjaran, Kab. Bandung, Jawa Barat | Email: admin@sekolah.sch.id',
+    { bold: false, size: 7.2, color: '0.45 0.50 0.58' }
   );
+
+  // Garis ganda kop surat
+  gambarGaris(MARGIN_X, y - 61, PAGE_W - MARGIN_X, y - 61, { color: '0.118 0.227 0.541', lineWidth: 2 });
+  gambarGaris(MARGIN_X, y - 64, PAGE_W - MARGIN_X, y - 64, { color: '0.118 0.227 0.541', lineWidth: 0.7 });
+
+  y -= 80;
+
+  // ---- PITA JUDUL LAPORAN ----
   const tglCetak = new Date().toLocaleDateString('id-ID', {
     day: '2-digit',
     month: 'long',
     year: 'numeric',
   });
+
+  gambarKotak(MARGIN_X, y - 38, CONTENT_W, 42, {
+    fillColor: '0.945 0.961 0.988',
+    strokeColor: '0.796 0.835 0.882',
+    lineWidth: 0.6,
+  });
+  gambarKotak(MARGIN_X, y - 38, 4, 42, { fillColor: '0.118 0.227 0.541' });
   gambarTeks(
-    MARGIN_X + 16,
-    y - 48,
-    `Dicetak oleh: ${dicetakOleh || 'Pengguna'} (${labelPeran || '-'}) | Tanggal Cetak: ${tglCetak}`,
-    { bold: false, size: 8, color: '0.82 0.88 0.98' }
+    MARGIN_X + 14,
+    y - 13,
+    `LAPORAN BULANAN SARANA & PRASARANA - ${namaBulan.toUpperCase()} ${tahun}`,
+    { bold: true, size: 11, color: '0.118 0.227 0.541' }
   );
-  y -= 74;
+  gambarTeks(
+    MARGIN_X + 14,
+    y - 28,
+    `Dicetak oleh: ${dicetakOleh || 'Pengguna'} (${labelPeran || '-'})   |   Tanggal Cetak: ${tglCetak}`,
+    { bold: false, size: 8, color: '0.35 0.41 0.50' }
+  );
+
+  y -= 56;
 
   // ---- BAGIAN 1: RINGKASAN STATISTIK ----
   gambarTeks(MARGIN_X, y, '1. Ringkasan Kondisi Inventaris & Laporan Bulan Ini', {
     bold: true,
-    size: 11,
+    size: 10.5,
     color: '0.118 0.227 0.541',
   });
   y -= 10;
 
   const kartuRingkas = [
-    { label: 'Total Aset', nilai: `${daftarAset.length} (${totalUnit} unit)` },
-    { label: 'Kondisi Baik', nilai: String(jmlBaik) },
-    { label: 'Rusak Ringan', nilai: String(jmlRusakRingan) },
-    { label: 'Rusak Berat', nilai: String(jmlRusakBerat) },
-    { label: `Laporan ${namaBulan}`, nilai: String(laporanBulanIni.length) },
+    { label: 'Total Aset', nilai: `${daftarAset.length} (${totalUnit} unit)`, aksen: '0.118 0.227 0.541', warnaAngka: '0.118 0.227 0.541' },
+    { label: 'Kondisi Baik', nilai: String(jmlBaik), aksen: '0.086 0.639 0.290', warnaAngka: '0.086 0.500 0.230' },
+    { label: 'Rusak Ringan', nilai: String(jmlRusakRingan), aksen: '0.851 0.467 0.024', warnaAngka: '0.706 0.325 0.035' },
+    { label: 'Rusak Berat', nilai: String(jmlRusakBerat), aksen: '0.863 0.149 0.149', warnaAngka: '0.725 0.110 0.110' },
+    { label: `Laporan ${namaBulan}`, nilai: String(laporanBulanIni.length), aksen: '0.388 0.400 0.945', warnaAngka: '0.263 0.220 0.792' },
   ];
 
   const gapKartu = 8;
   const lebarKartu = (CONTENT_W - gapKartu * 4) / 5;
-  const tinggiKartu = 42;
+  const tinggiKartu = 44;
 
   kartuRingkas.forEach((k, idx) => {
     const kx = MARGIN_X + idx * (lebarKartu + gapKartu);
     gambarKotak(kx, y - tinggiKartu, lebarKartu, tinggiKartu, {
-      fillColor: '0.973 0.980 0.988',
+      fillColor: '0.985 0.990 0.995',
       strokeColor: '0.886 0.910 0.941',
+      lineWidth: 0.6,
     });
-    gambarTeks(kx + 8, y - 15, k.label, {
-      bold: false,
-      size: 7.5,
-      color: '0.39 0.45 0.55',
-    });
-    gambarTeks(kx + 8, y - 32, k.nilai, {
-      bold: true,
-      size: 10.5,
-      color: '0.09 0.14 0.33',
-    });
+    gambarKotak(kx, y - 3, lebarKartu, 3, { fillColor: k.aksen });
+    gambarTeks(kx + 8, y - 16, k.label, { bold: false, size: 7.5, color: '0.39 0.45 0.55' });
+    gambarTeks(kx + 8, y - 34, k.nilai, { bold: true, size: 11, color: k.warnaAngka });
   });
 
-  y -= tinggiKartu + 22;
+  y -= tinggiKartu + 24;
 
-  // ---- HELPER MENGGAMBAR TABEL ----
+  // ---- HELPER TABEL ----
   function gambarHeaderTabel(kolomList, posisiXKolom) {
-    const headerH = 22;
+    const headerH = 24;
     gambarKotak(MARGIN_X, y - headerH, CONTENT_W, headerH, {
-      fillColor: '0.945 0.961 0.976',
-      strokeColor: '0.796 0.835 0.882',
+      fillColor: '0.118 0.227 0.541',
+      strokeColor: '0.118 0.227 0.541',
     });
     kolomList.forEach((col, i) => {
-      gambarTeks(posisiXKolom[i] + 5, y - 14, col.judul, {
-        bold: true,
-        size: 8,
-        color: '0.118 0.227 0.541',
-      });
+      gambarTeks(posisiXKolom[i] + 5, y - 15, col.judul, { bold: true, size: 8, color: '1 1 1' });
     });
     y -= headerH;
   }
 
-  function gambarTabel({ judulBagian, kolomList, barisData, teksKosong }) {
-    pastikanRuang(55);
-    gambarTeks(MARGIN_X, y, judulBagian, {
-      bold: true,
-      size: 11,
-      color: '0.118 0.227 0.541',
-    });
+  function warnaBadge(teks) {
+    const t = String(teks).toLowerCase();
+    if (t === 'tinggi' || t === 'rusak berat') return { bg: '0.996 0.922 0.922', text: '0.725 0.110 0.110' };
+    if (t === 'sedang' || t === 'rusak ringan') return { bg: '1.000 0.957 0.898', text: '0.706 0.325 0.035' };
+    if (t === 'rendah' || t === 'baik') return { bg: '0.906 0.969 0.925', text: '0.086 0.500 0.230' };
+    return null;
+  }
+
+  function gambarTabel({ judulBagian, kolomList, barisData, teksKosong, kolomBadgeIndex = -1 }) {
+    pastikanRuang(95);
+    gambarTeks(MARGIN_X, y, judulBagian, { bold: true, size: 10.5, color: '0.118 0.227 0.541' });
     y -= 10;
 
-    // Hitung koordinat X tiap kolom
     const posisiX = [];
     let cursorX = MARGIN_X;
     kolomList.forEach((col) => {
@@ -274,48 +348,57 @@ export function buildMonthlyPdfBytes({
     });
 
     if (barisData.length === 0) {
-      gambarKotak(MARGIN_X, y - 30, CONTENT_W, 30, {
+      gambarKotak(MARGIN_X, y - 32, CONTENT_W, 32, {
         fillColor: '0.973 0.980 0.988',
         strokeColor: '0.886 0.910 0.941',
       });
-      gambarTeks(MARGIN_X + 12, y - 18, teksKosong, {
-        bold: false,
-        size: 8.5,
-        color: '0.39 0.45 0.55',
-      });
-      y -= 44;
+      gambarTeks(MARGIN_X + 12, y - 19, teksKosong, { bold: false, size: 8.5, color: '0.39 0.45 0.55' });
+      y -= 48;
       return;
     }
 
     gambarHeaderTabel(kolomList, posisiX);
 
     barisData.forEach((selArray, idx) => {
-      const selTerbungkus = selArray.map((isi, cIdx) =>
-        bungkusTeks(isi, kolomList[cIdx].maksKarakter)
-      );
+      const selTerbungkus = selArray.map((isi, cIdx) => bungkusTeks(isi, kolomList[cIdx].maksKarakter));
       const maksBaris = Math.max(...selTerbungkus.map((b) => b.length));
-      const tinggiBaris = Math.max(20, maksBaris * 11 + 8);
+      const tinggiBaris = Math.max(22, maksBaris * 11 + 10);
 
       pastikanRuang(tinggiBaris, () => {
-        gambarTeks(MARGIN_X, y, `${judulBagian} (Lanjutan)`, {
-          bold: true,
-          size: 10,
-          color: '0.118 0.227 0.541',
-        });
+        gambarTeks(MARGIN_X, y, `${judulBagian} (Lanjutan)`, { bold: true, size: 10, color: '0.118 0.227 0.541' });
         y -= 10;
         gambarHeaderTabel(kolomList, posisiX);
       });
 
-      const fill = idx % 2 === 1 ? '0.984 0.988 0.996' : '1 1 1';
+      const fill = idx % 2 === 1 ? '0.968 0.978 0.992' : '1 1 1';
       gambarKotak(MARGIN_X, y - tinggiBaris, CONTENT_W, tinggiBaris, {
         fillColor: fill,
         strokeColor: '0.886 0.910 0.941',
+        lineWidth: 0.4,
       });
 
       selTerbungkus.forEach((barisList, cIdx) => {
+        if (cIdx === kolomBadgeIndex && barisList.length === 1) {
+          const badge = warnaBadge(barisList[0]);
+          if (badge) {
+            const bw = kolomList[cIdx].lebar - 10;
+            gambarKotak(posisiX[cIdx] + 5, y - 17, bw, 13, {
+              fillColor: badge.bg,
+              strokeColor: badge.text,
+              lineWidth: 0.3,
+            });
+            gambarTeksTengah(posisiX[cIdx] + 5 + bw / 2, y - 13, barisList[0], {
+              bold: true,
+              size: 7.2,
+              color: badge.text,
+            });
+            return;
+          }
+        }
+
         barisList.forEach((teksBaris, bIdx) => {
-          gambarTeks(posisiX[cIdx] + 5, y - 13 - bIdx * 11, teksBaris, {
-            bold: false,
+          gambarTeks(posisiX[cIdx] + 5, y - 14 - bIdx * 11, teksBaris, {
+            bold: cIdx === 1 && kolomList[cIdx].judul === 'Kode Aset',
             size: 8,
             color: '0.15 0.20 0.28',
           });
@@ -325,92 +408,112 @@ export function buildMonthlyPdfBytes({
       y -= tinggiBaris;
     });
 
-    y -= 20;
+    y -= 24;
   }
 
-  // ---- BAGIAN 2: TABEL LAPORAN KERUSAKAN BULAN TERPILIH ----
-  const kolomLaporan = [
-    { judul: 'No', lebar: 24, maksKarakter: 4 },
-    { judul: 'Tanggal', lebar: 58, maksKarakter: 11 },
-    { judul: 'Kode & Nama Aset', lebar: 128, maksKarakter: 24 },
-    { judul: 'Pelapor', lebar: 86, maksKarakter: 16 },
-    { judul: 'Prioritas', lebar: 54, maksKarakter: 10 },
-    { judul: 'Deskripsi Kerusakan', lebar: 169, maksKarakter: 33 },
-  ];
-
-  const barisLaporan = laporanBulanIni.map((lap, idx) => {
-    const aset = lap.aset_id ? petaAset[lap.aset_id] : null;
-    const infoAset = aset
-      ? `${aset.kode_aset} - ${aset.nama_aset} (${aset.lokasi_ruangan})`
-      : `${lap.jenis_perangkat || 'Perangkat'} (${lap.ruangan || '-'})`;
-    return [
-      String(idx + 1),
-      formatTanggalPendek(lap.tanggal_lapor),
-      infoAset,
-      lap.nama_pelapor,
-      LABEL_PRIORITAS[lap.prioritas] || lap.prioritas,
-      lap.deskripsi,
-    ];
-  });
-
+  // ---- BAGIAN 2: LAPORAN KERUSAKAN ----
   gambarTabel({
     judulBagian: `2. Daftar Laporan Kerusakan Bulan ${namaBulan} ${tahun}`,
-    kolomList: kolomLaporan,
-    barisData: barisLaporan,
+    kolomList: [
+      { judul: 'No', lebar: 24, maksKarakter: 4 },
+      { judul: 'Tanggal', lebar: 58, maksKarakter: 11 },
+      { judul: 'Kode & Nama Aset', lebar: 126, maksKarakter: 23 },
+      { judul: 'Pelapor', lebar: 84, maksKarakter: 15 },
+      { judul: 'Prioritas', lebar: 58, maksKarakter: 10 },
+      { judul: 'Deskripsi Kerusakan', lebar: 169, maksKarakter: 33 },
+    ],
+    barisData: laporanBulanIni.map((lap, idx) => {
+      const aset = lap.aset_id ? petaAset[lap.aset_id] : null;
+      const infoAset = aset
+        ? `${aset.kode_aset} - ${aset.nama_aset} (${aset.lokasi_ruangan})`
+        : `${lap.jenis_perangkat || 'Perangkat'} (${lap.ruangan || '-'})`;
+      return [
+        String(idx + 1),
+        formatTanggalPendek(lap.tanggal_lapor),
+        infoAset,
+        lap.nama_pelapor,
+        LABEL_PRIORITAS[lap.prioritas] || lap.prioritas,
+        lap.deskripsi,
+      ];
+    }),
     teksKosong: `Tidak ada laporan kerusakan yang tercatat pada bulan ${namaBulan} ${tahun}.`,
+    kolomBadgeIndex: 4,
   });
 
-  // ---- BAGIAN 3: TABEL REKAP INVENTARIS ASET ----
-  const kolomAset = [
-    { judul: 'No', lebar: 24, maksKarakter: 4 },
-    { judul: 'Kode Aset', lebar: 76, maksKarakter: 14 },
-    { judul: 'Nama Aset', lebar: 145, maksKarakter: 28 },
-    { judul: 'Kategori', lebar: 68, maksKarakter: 13 },
-    { judul: 'Lokasi / Ruangan', lebar: 98, maksKarakter: 18 },
-    { judul: 'Jml', lebar: 34, maksKarakter: 5 },
-    { judul: 'Kondisi', lebar: 74, maksKarakter: 14 },
-  ];
-
-  const barisAset = daftarAset.map((a, idx) => [
-    String(idx + 1),
-    a.kode_aset,
-    a.nama_aset,
-    a.kategori,
-    a.lokasi_ruangan,
-    String(a.jumlah),
-    LABEL_KONDISI[a.kondisi] || a.kondisi,
-  ]);
-
+  // ---- BAGIAN 3: REKAP INVENTARIS ----
   gambarTabel({
     judulBagian: '3. Rekap Daftar Inventaris Sarana & Prasarana Sekolah',
-    kolomList: kolomAset,
-    barisData: barisAset,
+    kolomList: [
+      { judul: 'No', lebar: 24, maksKarakter: 4 },
+      { judul: 'Kode Aset', lebar: 76, maksKarakter: 14 },
+      { judul: 'Nama Aset', lebar: 141, maksKarakter: 27 },
+      { judul: 'Kategori', lebar: 68, maksKarakter: 13 },
+      { judul: 'Lokasi / Ruangan', lebar: 98, maksKarakter: 18 },
+      { judul: 'Jml', lebar: 34, maksKarakter: 5 },
+      { judul: 'Kondisi', lebar: 78, maksKarakter: 14 },
+    ],
+    barisData: daftarAset.map((a, idx) => [
+      String(idx + 1),
+      a.kode_aset,
+      a.nama_aset,
+      a.kategori,
+      a.lokasi_ruangan,
+      String(a.jumlah),
+      LABEL_KONDISI[a.kondisi] || a.kondisi,
+    ]),
     teksKosong: 'Belum ada data inventaris aset yang tersimpan di database.',
+    kolomBadgeIndex: 6,
   });
 
-  // Simpan halaman terakhir
-  if (perintahAktif.length > 0) {
-    halamanStreams.push(perintahAktif.join('\n'));
-  }
+  // ---- BLOK TANDA TANGAN ----
+  pastikanRuang(105);
+  y -= 10;
+  const kolomKiriX = MARGIN_X + 85;
+  const kolomKananX = PAGE_W - MARGIN_X - 95;
 
-  // Tambahkan footer nomor halaman pada setiap halaman
+  gambarTeksTengah(kolomKiriX, y, 'Mengetahui,', { size: 8.5, color: '0.25 0.30 0.38' });
+  gambarTeksTengah(kolomKiriX, y - 12, 'Kepala SMA Pasundan Banjaran', { bold: true, size: 8.5 });
+  gambarTeksTengah(kolomKananX, y, `Banjaran, ${tglCetak}`, { size: 8.5, color: '0.25 0.30 0.38' });
+  gambarTeksTengah(kolomKananX, y - 12, 'Wakasek / Operator Sarpras', { bold: true, size: 8.5 });
+
+  gambarGaris(kolomKiriX - 65, y - 62, kolomKiriX + 65, y - 62, { color: '0.25 0.30 0.38', lineWidth: 0.6 });
+  gambarTeksTengah(kolomKiriX, y - 73, '( __________________________ )', { size: 8, color: '0.45 0.50 0.58' });
+  gambarGaris(kolomKananX - 65, y - 62, kolomKananX + 65, y - 62, { color: '0.25 0.30 0.38', lineWidth: 0.6 });
+  gambarTeksTengah(kolomKananX, y - 73, dicetakOleh || 'Operator Sarpras', { bold: true, size: 8.5 });
+
+  if (perintahAktif.length > 0) halamanStreams.push(perintahAktif.join('\n'));
+
   const totalHalaman = halamanStreams.length;
   const streamsDenganFooter = halamanStreams.map((streamIsi, idx) => {
     const footerCmds = [
       `0.5 w 0.886 0.910 0.941 RG ${MARGIN_X} 36 m ${PAGE_W - MARGIN_X} 36 l S`,
-      `BT /F1 7.5 Tf 0.45 0.50 0.58 rg 1 0 0 1 ${MARGIN_X} 24 Tm (Dokumen resmi SIPRAS - Sistem Informasi Sarana dan Prasarana Sekolah) Tj ET`,
+      `BT /F1 7.5 Tf 0.45 0.50 0.58 rg 1 0 0 1 ${MARGIN_X} 24 Tm (Dokumen resmi SIPRAS SMA Pasundan Banjaran) Tj ET`,
       `BT /F1 7.5 Tf 0.45 0.50 0.58 rg 1 0 0 1 ${PAGE_W - MARGIN_X - 72} 24 Tm (Halaman ${idx + 1} dari ${totalHalaman}) Tj ET`,
     ].join('\n');
     return `${streamIsi}\n${footerCmds}`;
   });
 
-  // ---- MERAKIT STRUKTUR OBJEK PDF 1.4 DAN TABEL XREF ----
-  const objects = [];
-  // 1: Catalog, 2: Pages, 3: Font Regular, 4: Font Bold
-  // Setiap halaman memakai 2 objek: Page object + Content stream object
-  const pageObjectIds = [];
-  let nextObjId = 5;
+  // ---- MERAKIT OBJEK PDF 1.4 DENGAN SUPPORT GAMBAR BINARY JPEG ----
+  const chunks = [];
+  let byteLength = 0;
 
+  function pushText(str) {
+    const buf = new Uint8Array(str.length);
+    for (let i = 0; i < str.length; i++) buf[i] = str.charCodeAt(i) & 0xff;
+    chunks.push(buf);
+    byteLength += buf.length;
+  }
+
+  function pushBytes(u8) {
+    chunks.push(u8);
+    byteLength += u8.length;
+  }
+
+  let nextObjId = 5;
+  let imageObjId = null;
+  if (logoJpeg) imageObjId = nextObjId++;
+
+  const pageObjectIds = [];
   const pageEntries = streamsDenganFooter.map((streamText) => {
     const pageId = nextObjId++;
     const contentId = nextObjId++;
@@ -418,53 +521,74 @@ export function buildMonthlyPdfBytes({
     return { pageId, contentId, streamText };
   });
 
-  objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
-  objects[2] = `<< /Type /Pages /Kids [${pageObjectIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageObjectIds.length} >>`;
-  objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
-  objects[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+  const offsets = [0];
+  pushText('%PDF-1.4\n');
 
+  function tulisObjek(id, header, binaryData = null) {
+    offsets[id] = byteLength;
+    pushText(`${id} 0 obj\n${header}`);
+    if (binaryData) {
+      pushBytes(binaryData);
+      pushText('\nendstream\n');
+    }
+    pushText('endobj\n');
+  }
+
+  tulisObjek(1, '<< /Type /Catalog /Pages 2 0 R >>\n');
+  tulisObjek(2, `<< /Type /Pages /Kids [${pageObjectIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageObjectIds.length} >>\n`);
+  tulisObjek(3, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\n');
+  tulisObjek(4, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\n');
+
+  if (logoJpeg && imageObjId) {
+    tulisObjek(
+      imageObjId,
+      `<< /Type /XObject /Subtype /Image /Width ${logoJpeg.width} /Height ${logoJpeg.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logoJpeg.bytes.length} >>\nstream\n`,
+      logoJpeg.bytes
+    );
+  }
+
+  const xObjectRes = imageObjId ? ` /XObject << /Im1 ${imageObjId} 0 R >>` : '';
   pageEntries.forEach(({ pageId, contentId, streamText }) => {
-    objects[pageId] =
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] ` +
-      `/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>`;
-    objects[contentId] =
-      `<< /Length ${streamText.length} >>\nstream\n${streamText}\nendstream`;
+    tulisObjek(
+      pageId,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xObjectRes} >> /Contents ${contentId} 0 R >>\n`
+    );
+    tulisObjek(
+      contentId,
+      `<< /Length ${streamText.length} >>\nstream\n${streamText}\nendstream\n`
+    );
   });
 
-  let pdfString = '%PDF-1.4\n';
-  const offsets = [0];
+  const xrefOffset = byteLength;
   const totalObj = nextObjId - 1;
-
+  let xrefStr = `xref\n0 ${totalObj + 1}\n0000000000 65535 f \n`;
   for (let id = 1; id <= totalObj; id++) {
-    offsets[id] = pdfString.length;
-    pdfString += `${id} 0 obj\n${objects[id]}\nendobj\n`;
+    xrefStr += `${String(offsets[id]).padStart(10, '0')} 00000 n \n`;
   }
+  xrefStr += `trailer\n<< /Size ${totalObj + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  pushText(xrefStr);
 
-  const xrefOffset = pdfString.length;
-  pdfString += `xref\n0 ${totalObj + 1}\n`;
-  pdfString += '0000000000 65535 f \n';
-  for (let id = 1; id <= totalObj; id++) {
-    pdfString += `${String(offsets[id]).padStart(10, '0')} 00000 n \n`;
-  }
-  pdfString += `trailer\n<< /Size ${totalObj + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  const bytes = new Uint8Array(byteLength);
+  let pos = 0;
+  chunks.forEach((c) => {
+    bytes.set(c, pos);
+    pos += c.length;
+  });
 
-  // Konversi ke Uint8Array satu byte per karakter agar akurat di semua browser
-  const bytes = new Uint8Array(pdfString.length);
-  for (let i = 0; i < pdfString.length; i++) {
-    bytes[i] = pdfString.charCodeAt(i) & 0xff;
-  }
-
-  const fileName = `Laporan_SIPRAS_${tahun}-${kodeBulan}.pdf`;
   return {
     bytes,
-    fileName,
+    fileName: `Laporan_SIPRAS_${tahun}-${kodeBulan}.pdf`,
     jumlahLaporanBulanIni: laporanBulanIni.length,
   };
 }
 
-// Memicu unduhan langsung file PDF di browser pengguna
-export function downloadLaporanBulananPdf(opsi) {
-  const { bytes, fileName, jumlahLaporanBulanIni } = buildMonthlyPdfBytes(opsi);
+// Memicu unduhan langsung file PDF di browser pengguna (otomatis menyisipkan logoPasundan.png)
+export async function downloadLaporanBulananPdf(opsi) {
+  const logoJpeg = await muatLogoSebagaiJpegBytes('/logoPasundan.png');
+  const { bytes, fileName, jumlahLaporanBulanIni } = buildMonthlyPdfBytes({
+    ...opsi,
+    logoJpeg,
+  });
   const blob = new Blob([bytes], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
 

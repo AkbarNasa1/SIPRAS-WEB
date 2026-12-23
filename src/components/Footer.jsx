@@ -9,13 +9,11 @@ function Footer() {
       <div className="container footer-inner">
         <div className="footer-brand">
           <div className="footer-logo">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"
-              />
-            </svg>
+            <img
+              src="/logoPasundan.png"
+              alt="Logo SMA Pasundan Banjaran"
+              style={{ width: '32px', height: '32px', objectFit: 'contain' }}
+            />
             <span>SIPRAS Sekolah</span>
           </div>
           <p className="footer-desc">
@@ -55,7 +53,7 @@ function Footer() {
       <div className="footer-bottom">
         <div className="container footer-bottom-inner">
           <p>&copy; {tahunSekarang} SIPRAS - Sistem Informasi Sarana dan Prasarana Sekolah.</p>
-          <p>Sekolah Menengah Kejuruan.</p>
+          <p>SMA Pasundan Banjaran.</p>
         </div>
       </div>
     </footer>

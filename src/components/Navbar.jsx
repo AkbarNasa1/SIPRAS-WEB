@@ -19,13 +19,11 @@ function Navbar({ variant = 'landing' }) {
       <div className="container navbar-inner">
         <Link to="/" className="brand-link" onClick={() => setMenuTerbuka(false)}>
           <div className="brand-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6M9 9h.01M15 9h.01M9 13h.01M15 13h.01"
-              />
-            </svg>
+            <img
+              src="/logoPasundan.png"
+              alt="Logo SMA Pasundan Banjaran"
+              style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+            />
           </div>
           <div className="brand-text">
             <span className="brand-title">SIPRAS</span>
